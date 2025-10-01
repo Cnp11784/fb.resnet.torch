@@ -23,6 +23,13 @@ local opt = opts.parse(arg)
 torch.manualSeed(opt.manualSeed)
 cutorch.manualSeedAll(opt.manualSeed)
 
+local multiverso = opt.multiverso and require 'multiverso'
+
+if opt.multiverso then
+   multiverso.init(opt.sync)
+   cutorch.setDevice(multiverso.worker_id() % cutorch.getDeviceCount() + 1)
+end
+
 -- Load previous checkpoint, if it exists
 local checkpoint, optimState = checkpoints.latest(opt)
 
@@ -44,6 +51,7 @@ end
 local startEpoch = checkpoint and checkpoint.epoch + 1 or opt.epochNumber
 local bestTop1 = math.huge
 local bestTop5 = math.huge
+local timer = torch.Timer()
 for epoch = startEpoch, opt.nEpochs do
    -- Train for a single epoch
    local trainTop1, trainTop5, trainLoss = trainer:train(epoch, trainLoader)
@@ -56,10 +64,27 @@ for epoch = startEpoch, opt.nEpochs do
       bestModel = true
       bestTop1 = testTop1
       bestTop5 = testTop5
-      print(' * Best model ', testTop1, testTop5)
+      -- print(' * Best model ', testTop1, testTop5)
    end
 
-   checkpoints.save(epoch, model, trainer.optimState, bestModel, opt)
+   -- checkpoints.save(epoch, model, trainer.optimState, bestModel, opt)
+
+   if opt.multiverso then
+      if multiverso.worker_id() == 0 then
+         print(('%4d, %6.3f, %6.3f, %8.3f'):format(
+            epoch, testTop1, testTop5, timer:time().real))
+      end
+   else
+      print(('%4d, %6.3f, %6.3f, %8.3f'):format(
+         epoch, testTop1, testTop5, timer:time().real))
+   end
 end
 
-print(string.format(' * Finished top1: %6.3f  top5: %6.3f', bestTop1, bestTop5))
+if opt.multiverso then
+   if multiverso.worker_id() == 0 then
+      print(string.format(' * Finished top1: %6.3f  top5: %6.3f', bestTop1, bestTop5))
+   end
+   multiverso.shutdown()
+else
+   print(string.format(' * Finished top1: %6.3f  top5: %6.3f', bestTop1, bestTop5))
+end

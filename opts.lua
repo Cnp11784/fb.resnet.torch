@@ -49,6 +49,9 @@ function M.parse(arg)
    cmd:option('-optnet',          'false', 'Use optnet to reduce memory usage')
    cmd:option('-resetClassifier', 'false', 'Reset the fully connected layer for fine-tuning')
    cmd:option('-nClasses',         0,      'Number of classes in the dataset')
+   ---------- multiverso options ----------------------------------
+   cmd:option('-multiverso',      'false', 'Use multiverso or not')
+   cmd:option('-sync',      'false', 'Use multiverso sync mode or not')
    cmd:text()
 
    local opt = cmd:parse(arg or {})
@@ -58,6 +61,8 @@ function M.parse(arg)
    opt.shareGradInput = opt.shareGradInput ~= 'false'
    opt.optnet = opt.optnet ~= 'false'
    opt.resetClassifier = opt.resetClassifier ~= 'false'
+   opt.multiverso = opt.multiverso ~= 'false'
+   opt.sync = opt.sync ~= 'false'
 
    if not paths.dirp(opt.save) and not paths.mkdir(opt.save) then
       cmd:error('error: unable to create checkpoint directory: ' .. opt.save .. '\n')

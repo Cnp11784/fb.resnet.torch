@@ -27,14 +27,23 @@ function Trainer:__init(model, criterion, opt, optimState)
    }
    self.opt = opt
    self.params, self.gradParams = model:getParameters()
+   if self.opt.multiverso then
+      self.multiverso = require('multiverso')
+      self.num_workers = self.multiverso.num_workers()
+      self.worker_id = self.multiverso.worker_id()
+      self.is_master = self.worker_id == 0
+      self.tbh = self.multiverso.ArrayTableHandler:new(self.params:size(1), self.params)
+      self.multiverso.barrier()
+      self.params:copy(self.tbh:get())
+   end
 end
 
 function Trainer:train(epoch, dataloader)
    -- Trains the model for a single epoch
    self.optimState.learningRate = self:learningRate(epoch)
 
-   local timer = torch.Timer()
-   local dataTimer = torch.Timer()
+   -- local timer = torch.Timer()
+   -- local dataTimer = torch.Timer()
 
    local function feval()
       return self.criterion.output, self.gradParams
@@ -44,11 +53,11 @@ function Trainer:train(epoch, dataloader)
    local top1Sum, top5Sum, lossSum = 0.0, 0.0, 0.0
    local N = 0
 
-   print('=> Training epoch # ' .. epoch)
+   -- print('=> Training epoch # ' .. epoch)
    -- set the batch norm to training mode
    self.model:training()
    for n, sample in dataloader:run() do
-      local dataTime = dataTimer:time().real
+      -- local dataTime = dataTimer:time().real
 
       -- Copy input and target to the GPU
       self:copyInputs(sample)
@@ -61,7 +70,17 @@ function Trainer:train(epoch, dataloader)
       self.criterion:backward(self.model.output, self.target)
       self.model:backward(self.input, self.criterion.gradInput)
 
-      optim.sgd(feval, self.params, self.optimState)
+      if self.opt.multiverso then
+         local params_cache = self.params:clone()
+         optim.sgd(feval, self.params, self.optimState)
+         self.tbh:add(self.params - params_cache)
+         if n == trainSize then
+            self.multiverso.barrier()
+         end
+         self.params:copy(self.tbh:get())
+      else
+         optim.sgd(feval, self.params, self.optimState)
+      end
 
       local top1, top5 = self:computeScore(output, sample.target, 1)
       top1Sum = top1Sum + top1*batchSize
@@ -69,14 +88,14 @@ function Trainer:train(epoch, dataloader)
       lossSum = lossSum + loss*batchSize
       N = N + batchSize
 
-      print((' | Epoch: [%d][%d/%d]    Time %.3f  Data %.3f  Err %1.4f  top1 %7.3f  top5 %7.3f'):format(
-         epoch, n, trainSize, timer:time().real, dataTime, loss, top1, top5))
+      -- print((' | Epoch: [%d][%d/%d]    Time %.3f  Data %.3f  Err %1.4f  top1 %7.3f  top5 %7.3f'):format(
+      --    epoch, n, trainSize, timer:time().real, dataTime, loss, top1, top5))
 
       -- check that the storage didn't get changed do to an unfortunate getParameters call
       assert(self.params:storage() == self.model:parameters()[1]:storage())
 
-      timer:reset()
-      dataTimer:reset()
+      -- timer:reset()
+      -- dataTimer:reset()
    end
 
    return top1Sum / N, top5Sum / N, lossSum / N
@@ -85,8 +104,8 @@ end
 function Trainer:test(epoch, dataloader)
    -- Computes the top-1 and top-5 err on the validation set
 
-   local timer = torch.Timer()
-   local dataTimer = torch.Timer()
+   -- local timer = torch.Timer()
+   -- local dataTimer = torch.Timer()
    local size = dataloader:size()
 
    local nCrops = self.opt.tenCrop and 10 or 1
@@ -95,7 +114,7 @@ function Trainer:test(epoch, dataloader)
 
    self.model:evaluate()
    for n, sample in dataloader:run() do
-      local dataTime = dataTimer:time().real
+      -- local dataTime = dataTimer:time().real
 
       -- Copy input and target to the GPU
       self:copyInputs(sample)
@@ -109,16 +128,16 @@ function Trainer:test(epoch, dataloader)
       top5Sum = top5Sum + top5*batchSize
       N = N + batchSize
 
-      print((' | Test: [%d][%d/%d]    Time %.3f  Data %.3f  top1 %7.3f (%7.3f)  top5 %7.3f (%7.3f)'):format(
-         epoch, n, size, timer:time().real, dataTime, top1, top1Sum / N, top5, top5Sum / N))
+      -- print((' | Test: [%d][%d/%d]    Time %.3f  Data %.3f  top1 %7.3f (%7.3f)  top5 %7.3f (%7.3f)'):format(
+      --    epoch, n, size, timer:time().real, dataTime, top1, top1Sum / N, top5, top5Sum / N))
 
-      timer:reset()
-      dataTimer:reset()
+      -- timer:reset()
+      -- dataTimer:reset()
    end
    self.model:training()
 
-   print((' * Finished epoch # %d     top1: %7.3f  top5: %7.3f\n'):format(
-      epoch, top1Sum / N, top5Sum / N))
+   -- print((' * Finished epoch # %d     top1: %7.3f  top5: %7.3f\n'):format(
+   --    epoch, top1Sum / N, top5Sum / N))
 
    return top1Sum / N, top5Sum / N
 end
